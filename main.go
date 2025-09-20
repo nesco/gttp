@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+)
+
+const (
+	MaxRequestBodySize = 10 * 1024 * 1024 // 10MB limit
+	ReadTimeout        = 30 * time.Second // 30 second timeout
+	WriteTimeout       = 30 * time.Second // 30 second timeout
 )
 
 func serveResource(request HTTPRequest) (HTTPResponse, *os.File, error) {
@@ -32,14 +40,23 @@ func serveResource(request HTTPRequest) (HTTPResponse, *os.File, error) {
 
 	contentLength := fileInfo.Size()
 
+	// Generate weak ETag based on file modification time and size
+	etag := fmt.Sprintf(`W/"%x-%x"`, fileInfo.ModTime().Unix(), contentLength)
+
+	headers := getCommonHeaders()
+	headers["Content-Type"] = getMimeType(request.Path)
+	headers["Content-Length"] = strconv.FormatInt(contentLength, 10)
+	headers["X-Content-Type-Options"] = "nosniff"
+	headers["X-Frame-Options"] = "DENY"
+	headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+	headers["Cache-Control"] = "max-age=86400" // 24 hours
+	headers["ETag"] = etag
+
 	response := HTTPResponse{
 		Version:    "HTTP/1.1",
 		StatusCode: "200",
 		StatusText: "OK",
-		Headers: map[string]string{
-			"Content-Type":   getMimeType(request.Path),
-			"Content-Length": strconv.FormatInt(contentLength, 10),
-		},
+		Headers:    headers,
 	}
 
 	return response, file, nil
@@ -65,15 +82,24 @@ func serveResourceHeaders(request HTTPRequest) (HTTPResponse, error) {
 	// File exists, get its size without reading content
 	contentLength := fileInfo.Size()
 
+	// Generate weak ETag based on file modification time and size
+	etag := fmt.Sprintf(`W/"%x-%x"`, fileInfo.ModTime().Unix(), contentLength)
+
+	headers := getCommonHeaders()
+	headers["Content-Type"] = getMimeType(request.Path)
+	headers["Content-Length"] = strconv.FormatInt(contentLength, 10)
+	headers["X-Content-Type-Options"] = "nosniff"
+	headers["X-Frame-Options"] = "DENY"
+	headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+	headers["Cache-Control"] = "max-age=86400" // 24 hours
+	headers["ETag"] = etag
+
 	response := HTTPResponse{
 		Version:    "HTTP/1.1",
 		StatusCode: "200",
 		StatusText: "OK",
-		Headers: map[string]string{
-			"Content-Type":   getMimeType(request.Path),
-			"Content-Length": strconv.FormatInt(contentLength, 10),
-		},
-		Body: []byte{}, // Empty body for HEAD
+		Headers:    headers,
+		Body:       []byte{}, // Empty body for HEAD
 	}
 
 	return response, nil
@@ -150,8 +176,12 @@ func readHTTPRequest(connection net.Conn) (HTTPRequest, error) {
 			return HTTPRequest{}, fmt.Errorf("failed reading content-length: %w", err)
 		}
 
-		if length > 0 {
+		// Check request size limit
+		if length > MaxRequestBodySize {
+			return HTTPRequest{}, fmt.Errorf("request body size %d exceeds maximum allowed size %d", length, MaxRequestBodySize)
+		}
 
+		if length > 0 {
 			bodyBuffer := make([]byte, length)
 			_, err := io.ReadFull(reader, bodyBuffer)
 
@@ -168,28 +198,93 @@ func readHTTPRequest(connection net.Conn) (HTTPRequest, error) {
 
 func handleConnection(connection net.Conn) {
 	defer connection.Close()
+	startTime := time.Now()
+
+	// Set connection timeouts
+	connection.SetReadDeadline(time.Now().Add(ReadTimeout))
+	connection.SetWriteDeadline(time.Now().Add(WriteTimeout))
 
 	request, err := readHTTPRequest(connection)
 
 	if err != nil {
-		response, _ := createBadRequest("unable to parse the request", fmt.Sprintf("Error while parsing the request: %s", err))
-		_, _ = connection.Write([]byte(response.String()))
+		// Check if this is a request size limit error
+		if strings.Contains(err.Error(), "exceeds maximum allowed size") {
+			response, _ := create413PayloadTooLarge(MaxRequestBodySize)
+			_, _ = connection.Write([]byte(response.String()))
+			logSecurity(connection, "Request size limit exceeded", fmt.Sprintf("Max: %d bytes", MaxRequestBodySize))
+		} else {
+			response, _ := createBadRequest("unable to parse the request", fmt.Sprintf("Error while parsing the request: %s", err))
+			_, _ = connection.Write([]byte(response.String()))
+			logError(connection, "Request parsing failed", err.Error())
+		}
 		return
 	}
 
-	log.Printf("Received request: %s %s %s \n", request.Method, request.Target, request.Version)
 	switch request.Method {
 	case "GET":
-		response, file, _ := serveResource(request)
+		response, file, err := serveResource(request)
+
+		// Handle conditional requests with ETag validation
+		if err == nil && file != nil {
+			if ifNoneMatch := request.Headers["if-none-match"]; ifNoneMatch != "" {
+				currentETag := response.Headers["ETag"]
+				if ifNoneMatch == currentETag {
+					// Client has current version - send 304 Not Modified
+					file.Close()
+					response := create304NotModified(currentETag)
+					_, _ = connection.Write([]byte(response.String()))
+					logAccess(connection, request, "304", "0", false, time.Since(startTime))
+					return
+				}
+			}
+		}
+
+		// Handle errors (404, etc.)
+		if err != nil {
+			_, _ = connection.Write([]byte(response.String()))
+			logAccess(connection, request, response.StatusCode, strconv.Itoa(len(response.Body)), false, time.Since(startTime))
+			logError(connection, "File not found", request.Path)
+			return
+		}
+
+		// Handle compression for successful responses
+		if file != nil {
+			contentType := response.Headers["Content-Type"]
+			acceptEncoding := request.Headers["accept-encoding"]
+
+			if shouldCompress(contentType) && supportsGzip(acceptEncoding) {
+				// Enable compression
+				response.Headers["Content-Encoding"] = "gzip"
+				delete(response.Headers, "Content-Length") // Can't predict compressed size
+
+				// Send headers
+				_, _ = connection.Write([]byte(response.String()))
+
+				// Stream compressed content
+				gzipWriter := gzip.NewWriter(connection)
+				defer gzipWriter.Close()
+				io.Copy(gzipWriter, file)
+				file.Close()
+				logAccess(connection, request, response.StatusCode, "compressed", true, time.Since(startTime))
+				return
+			}
+		}
+
+		// Normal uncompressed response
 		_, _ = connection.Write([]byte(response.String()))
 		if file != nil {
 			defer file.Close()
 			io.Copy(connection, file)
+			logAccess(connection, request, response.StatusCode, response.Headers["Content-Length"], false, time.Since(startTime))
 		}
 		return
 	case "HEAD":
-		response, _ := serveResourceHeaders(request)
+		response, err := serveResourceHeaders(request)
 		_, _ = connection.Write([]byte(response.String()))
+		if err != nil {
+			logError(connection, "HEAD request failed", err.Error())
+		}
+		logAccess(connection, request, response.StatusCode, response.Headers["Content-Length"], false, time.Since(startTime))
 		return
 	default:
 		response, err := create501NotImplemented(request.Method)
@@ -197,9 +292,12 @@ func handleConnection(connection net.Conn) {
 		if err != nil {
 			// Fallback to structured 500 response if JSON marshaling fails
 			response, _ = create500InternalServerError("JSON marshaling failed")
+			logError(connection, "JSON marshaling failed", request.Method)
 		}
 
 		_, _ = connection.Write([]byte(response.String()))
+		logAccess(connection, request, response.StatusCode, strconv.Itoa(len(response.Body)), false, time.Since(startTime))
+		logSecurity(connection, "Unsupported method attempted", request.Method)
 		return
 	}
 

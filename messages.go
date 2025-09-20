@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ProblemBody struct {
@@ -13,6 +14,15 @@ type ProblemBody struct {
 	Status   int    `json:"status"`
 	Detail   string `json:"detail"`
 	Instance string `json:"instance,omitempty"`
+}
+
+// getCommonHeaders returns standard headers that should be included in all responses
+func getCommonHeaders() map[string]string {
+	return map[string]string{
+		"Date":       time.Now().UTC().Format(time.RFC1123),
+		"Connection": "close",
+		"Server":     "GTTP/1.0",
+	}
 }
 
 func createBadRequest(title string, detail string) (HTTPResponse, error) {
@@ -32,16 +42,16 @@ func createBadRequest(title string, detail string) (HTTPResponse, error) {
 
 	contentLength := len(body)
 
+	headers := getCommonHeaders()
+	headers["Content-Type"] = "application/problem+json"
+	headers["Content-Length"] = strconv.Itoa(contentLength)
+
 	response := HTTPResponse{
 		Version:    "HTTP/1.1",
 		StatusCode: "400",
 		StatusText: "Bad Request",
-		Headers: map[string]string{
-			"Connection":     "close",
-			"Content-Type":   "application/problem+json",
-			"Content-Length": strconv.Itoa(contentLength),
-		},
-		Body: body,
+		Headers:    headers,
+		Body:       body,
 	}
 
 	return response, nil
@@ -193,4 +203,23 @@ func create413PayloadTooLarge(maxSize int64) (HTTPResponse, error) {
 	}
 
 	return response, nil
+}
+
+func create304NotModified(etag string) HTTPResponse {
+	headers := getCommonHeaders()
+	headers["ETag"] = etag
+	headers["X-Content-Type-Options"] = "nosniff"
+	headers["X-Frame-Options"] = "DENY"
+	headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+	headers["Cache-Control"] = "max-age=86400" // 24 hours
+
+	response := HTTPResponse{
+		Version:    "HTTP/1.1",
+		StatusCode: "304",
+		StatusText: "Not Modified",
+		Headers:    headers,
+		Body:       []byte{}, // 304 responses have no body
+	}
+
+	return response
 }
