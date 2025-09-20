@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Contact - GTTP Server</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <nav>
+        <a href="/index.html">Home</a>
+        <a href="/about.html">About</a>
+        <a href="/contact.html">Contact</a>
+    </nav>
+
+    <h1>Contact & Demo</h1>
+
+    <div class="demo-section">
+        <strong>📋 Demo Note:</strong> This form won't actually submit since the server doesn't handle POST requests yet.
+        But you can test query parameters using the links below!
+    </div>
+
+    <h2>Contact Form</h2>
+    <form action="/contact.html" method="GET">
+        <div class="form-group">
+            <label for="name">Name:</label>
+            <input type="text" id="name" name="name" placeholder="Your name">
+        </div>
+
+        <div class="form-group">
+            <label for="email">Email:</label>
+            <input type="email" id="email" name="email" placeholder="your.email@example.com">
+        </div>
+
+        <div class="form-group">
+            <label for="subject">Subject:</label>
+            <input type="text" id="subject" name="subject" placeholder="What's this about?">
+        </div>
+
+        <div class="form-group">
+            <label for="message">Message:</label>
+            <textarea id="message" name="message" rows="5" placeholder="Your message here..."></textarea>
+        </div>
+
+        <button type="submit">Send Message (via GET)</button>
+    </form>
+
+    <h2>Test Query Parameters</h2>
+    <p>Click these links to see how the server handles query parameters:</p>
+
+    <div class="url-examples">
+        <a href="/contact.html?name=John&email=john@example.com">Basic contact info</a>
+        <a href="/contact.html?name=Alice&subject=Bug%20Report&priority=high">Bug report with priority</a>
+        <a href="/contact.html?user=developer&action=test&debug=true">Development testing</a>
+        <a href="/contact.html?search=golang&category=tutorial&sort=date">Search parameters</a>
+        <a href="/contact.html?a=1&b=2&c=3&d=4&e=5">Multiple simple params</a>
+    </div>
+
+    <h2>API Endpoints to Test</h2>
+    <p>Try these with cURL or your browser:</p>
+    <div class="url-examples">
+        <a href="/index.html">GET /index.html - Home page</a>
+        <a href="/about.html">GET /about.html - About page</a>
+        <a href="/nonexistent.html">GET /nonexistent.html - 404 test</a>
+        <span style="color: #666; font-style: italic;">POST /contact.html - Not implemented yet</span>
+    </div>
+
+    <h2>cURL Examples</h2>
+    <div style="background: #f8f8f8; padding: 15px; border-radius: 4px; font-family: monospace; margin: 15px 0;">
+        # Test basic GET request<br>
+        curl http://localhost:8080/index.html<br><br>
+
+        # Test with query parameters<br>
+        curl "http://localhost:8080/contact.html?name=test&email=test@example.com"<br><br>
+
+        # Test 404 error<br>
+        curl http://localhost:8080/missing.html<br><br>
+
+        # Test with verbose output<br>
+        curl -v http://localhost:8080/about.html
+    </div>
+
+    <footer>
+        <p>💡 Tip: Check the server console to see how requests are processed!</p>
+    </footer>
+
+    <script src="/script.js"></script>
+</body>
+</html>

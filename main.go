@@ -1,50 +1,129 @@
-// HTTP 1.1 compatible lightweigth server
+// HTTP 1.1 compatible lightweight server
 package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
 
-type HTTPRequest struct {
-	Method  string
-	Target  string
-	Version string
-	Headers map[string]string
-	Body    []byte
+func serveResource(request HTTPRequest) (HTTPResponse, *os.File, error) {
+
+	if request.Path == "" || request.Path == "/" {
+		request.Path = "/index.html"
+	}
+
+	filePath := "./resources" + request.Path
+
+	fileInfo, errInfo := os.Stat(filePath)
+	file, errFile := os.Open(filePath)
+
+	if errInfo != nil || errFile != nil {
+		log.Printf("File not found: %s (requested by %s %s)\n", request.Path, request.Method, request.Target)
+		response, _ := create404NotFound(request.Path)
+		return response, nil, fmt.Errorf("unable to access file at path: %s, because: %w", request.Path, errFile)
+	}
+
+	contentLength := fileInfo.Size()
+
+	response := HTTPResponse{
+		Version:    "HTTP/1.1",
+		StatusCode: "200",
+		StatusText: "OK",
+		Headers: map[string]string{
+			"Content-Type":   getMimeType(request.Path),
+			"Content-Length": strconv.FormatInt(contentLength, 10),
+		},
+	}
+
+	return response, file, nil
+
 }
 
-type HTTPResponse struct {
-	Version    string
-	StatusCode string
-	StatusText string
-	Headers    map[string]string
-	Body       []byte
+func serveResourceHeaders(request HTTPRequest) (HTTPResponse, error) {
+	if request.Path == "" || request.Path == "/" {
+		request.Path = "/index.html"
+	}
+	filePath := "./resources" + request.Path
+
+	// Check if file exists and get its size using os.Stat
+	fileInfo, err := os.Stat(filePath)
+
+	if err != nil {
+		log.Printf("File not found: %s (requested by %s %s)\n", request.Path, request.Method, request.Target)
+		response, _ := create404NotFound(request.Path)
+		response.Body = []byte{} // Empty body for HEAD
+		return response, fmt.Errorf("unable to access file at path: %s, because: %w", request.Path, err)
+	}
+
+	// File exists, get its size without reading content
+	contentLength := fileInfo.Size()
+
+	response := HTTPResponse{
+		Version:    "HTTP/1.1",
+		StatusCode: "200",
+		StatusText: "OK",
+		Headers: map[string]string{
+			"Content-Type":   getMimeType(request.Path),
+			"Content-Length": strconv.FormatInt(contentLength, 10),
+		},
+		Body: []byte{}, // Empty body for HEAD
+	}
+
+	return response, nil
 }
 
 func readHTTPRequest(connection net.Conn) (HTTPRequest, error) {
 	var err error
-	// Simple state machine that processe acceptable HTTPRequest from a connection
+	// Simple state machine that processes acceptable HTTPRequest from a connection
 	reader := bufio.NewReader(connection)
 
 	// Process the request line
-	requestLine, _ := reader.ReadString('\n')
-	parts := strings.SplitN(strings.TrimSpace(requestLine), " ", 3)
-	httpRequest := HTTPRequest{
-		Method:  parts[0],
-		Target:  parts[1],
-		Version: parts[2],
-		Headers: map[string]string{},
+	requestLine, err := reader.ReadString('\n')
+
+	if err != nil {
+		return HTTPRequest{}, fmt.Errorf("failed reading the request line: %w", err)
 	}
 
-	// Process the headers
+	parts := strings.SplitN(strings.TrimSpace(requestLine), " ", 3)
+
+	// Parse the target URL to extract path and query parameters
+	parsedURL, err := url.Parse(parts[1])
+	if err != nil {
+		return HTTPRequest{}, fmt.Errorf("failed parsing target URL: %w", err)
+	}
+
+	// Extract query parameters
+	queryParams := make(map[string]string)
+	for key, values := range parsedURL.Query() {
+		if len(values) > 0 {
+			queryParams[key] = values[0] // Take first value if multiple
+		}
+	}
+
+	httpRequest := HTTPRequest{
+		Method:      parts[0],
+		Target:      parts[1],
+		Path:        parsedURL.Path,
+		QueryParams: queryParams,
+		Version:     parts[2],
+		Headers:     map[string]string{},
+	}
+
+	// Process the headers until blank line
 	for {
-		headerLine, _ := reader.ReadString('\n')
+		headerLine, err := reader.ReadString('\n')
+
+		if err != nil {
+			return HTTPRequest{}, fmt.Errorf("failed reading header line: %w", err)
+		}
+
 		headerLine = strings.TrimSpace(headerLine)
 
 		if headerLine == "" {
@@ -52,43 +131,78 @@ func readHTTPRequest(connection net.Conn) (HTTPRequest, error) {
 		}
 
 		keyValue := strings.SplitN(headerLine, ":", 2)
-		if len(keyValue) == 2 {
-			httpRequest.Headers[strings.TrimSpace(keyValue[0])] = strings.TrimSpace(keyValue[1])
-		} else {
-			err = errors.New("Ill formatted header")
+
+		if len(keyValue) != 2 {
+			return HTTPRequest{}, fmt.Errorf("ill-formatted header: %q", headerLine)
 		}
 
-		if contentLength, ok := httpRequest.Headers["Content-Length"]; ok {
-			length, _ := strconv.Atoi(contentLength)
+		headerKey := strings.ToLower(strings.TrimSpace(keyValue[0]))
+		headerValue := strings.TrimSpace(keyValue[1])
+
+		httpRequest.Headers[headerKey] = headerValue
+
+	}
+
+	if contentLength, ok := httpRequest.Headers["content-length"]; ok {
+		length, err := strconv.Atoi(contentLength)
+
+		if err != nil {
+			return HTTPRequest{}, fmt.Errorf("failed reading content-length: %w", err)
+		}
+
+		if length > 0 {
+
 			bodyBuffer := make([]byte, length)
 			_, err := io.ReadFull(reader, bodyBuffer)
 
 			if err != nil {
-				panic(err)
+				return HTTPRequest{}, fmt.Errorf("failed reading the body: %w", err)
 			}
-
 			httpRequest.Body = bodyBuffer
 		}
 
 	}
 
-	return httpRequest, err
+	return httpRequest, nil
 }
 
 func handleConnection(connection net.Conn) {
 	defer connection.Close()
 
-	scanner := bufio.NewScanner(connection)
-	for scanner.Scan() {
-		line := scanner.Text()
-		fmt.Println("Received: ", line)
+	request, err := readHTTPRequest(connection)
 
-		_, err := connection.Write([]byte("Echo: " + line + "\n"))
-		if err != nil {
-			fmt.Println("Error writing: ", err)
-			return
-		}
+	if err != nil {
+		response, _ := createBadRequest("unable to parse the request", fmt.Sprintf("Error while parsing the request: %s", err))
+		_, _ = connection.Write([]byte(response.String()))
+		return
 	}
+
+	log.Printf("Received request: %s %s %s \n", request.Method, request.Target, request.Version)
+	switch request.Method {
+	case "GET":
+		response, file, _ := serveResource(request)
+		_, _ = connection.Write([]byte(response.String()))
+		if file != nil {
+			defer file.Close()
+			io.Copy(connection, file)
+		}
+		return
+	case "HEAD":
+		response, _ := serveResourceHeaders(request)
+		_, _ = connection.Write([]byte(response.String()))
+		return
+	default:
+		response, err := create501NotImplemented(request.Method)
+
+		if err != nil {
+			// Fallback to structured 500 response if JSON marshaling fails
+			response, _ = create500InternalServerError("JSON marshaling failed")
+		}
+
+		_, _ = connection.Write([]byte(response.String()))
+		return
+	}
+
 }
 
 func main() {

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About - GTTP Server</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <nav>
+        <a href="/index.html">Home</a>
+        <a href="/about.html">About</a>
+        <a href="/contact.html">Contact</a>
+    </nav>
+
+    <h1>About GTTP Server</h1>
+
+    <p>GTTP is a minimalist HTTP/1.1 server implementation built from scratch in Go. It demonstrates the core concepts of HTTP protocol handling without relying on external frameworks.</p>
+
+    <h2>Architecture</h2>
+    <p>The server follows a simple yet effective architecture:</p>
+    <ul>
+        <li><strong>Request Parser</strong>: Processes incoming HTTP requests line by line</li>
+        <li><strong>URL Parser</strong>: Extracts paths and query parameters</li>
+        <li><strong>File Server</strong>: Serves static files from the filesystem</li>
+        <li><strong>Response Builder</strong>: Constructs proper HTTP responses</li>
+    </ul>
+
+    <h2>Technology Stack</h2>
+    <div class="tech-stack">
+        <div class="tech-item">
+            <strong>Go</strong><br>
+            Programming Language
+        </div>
+        <div class="tech-item">
+            <strong>net Package</strong><br>
+            TCP Connection Handling
+        </div>
+        <div class="tech-item">
+            <strong>bufio</strong><br>
+            Buffered I/O Operations
+        </div>
+        <div class="tech-item">
+            <strong>net/url</strong><br>
+            URL Parsing
+        </div>
+    </div>
+
+    <h2>Example Request Flow</h2>
+    <div class="code-block">
+        <strong>1. Client Request:</strong><br>
+        GET /about.html?debug=true HTTP/1.1<br>
+        Host: localhost:8080<br><br>
+
+        <strong>2. Server Processing:</strong><br>
+        - Parse request line<br>
+        - Extract headers<br>
+        - Parse URL and query params<br>
+        - Read file content<br>
+        - Build response<br><br>
+
+        <strong>3. Server Response:</strong><br>
+        HTTP/1.1 200 OK<br>
+        Content-Type: text/html; charset=utf-8<br>
+        Content-Length: 1234<br>
+        [HTML content]
+    </div>
+
+    <h2>Key Features</h2>
+    <ul>
+        <li>✅ HTTP/1.1 compliance</li>
+        <li>✅ Concurrent connection handling with goroutines</li>
+        <li>✅ Query parameter parsing</li>
+        <li>✅ Static file serving</li>
+        <li>✅ Proper error handling (404, 400)</li>
+        <li>✅ Content-Length calculation</li>
+        <li>✅ Connection management</li>
+    </ul>
+
+    <footer>
+        <p>Built with ❤️ using pure Go standard library</p>
+    </footer>
+
+    <script src="/script.js"></script>
+</body>
+</html>
